@@ -400,21 +400,32 @@ def _enough_disk(need):
 
 
 def split_file(path, part_size, chunk=8 * 1024 * 1024):
-    """Byte-split `path` into path.001, path.002 ... Returns the part paths."""
+    """Byte-split `path` into path.001, path.002 ... Returns the part paths.
+
+    Low-disk: parts are cut from the TAIL and the source is truncated after each one, so peak
+    extra disk is ~one part (old code needed 2x the file size). The source is consumed.
+    """
     size = os.path.getsize(path)
+    n = (size + part_size - 1) // part_size
     parts = []
-    with open(path, "rb") as src:
-        for i in range(1, (size + part_size - 1) // part_size + 1):
+    with open(path, "r+b") as src:
+        for i in range(n, 0, -1):
+            start = (i - 1) * part_size
+            remaining = size - start
             part = f"{path}.{i:03d}"
-            remaining = min(part_size, size - (i - 1) * part_size)
+            src.seek(start)
             with open(part, "wb") as dst:
-                while remaining > 0:
-                    buf = src.read(min(chunk, remaining))
+                left = remaining
+                while left > 0:
+                    buf = src.read(min(chunk, left))
                     if not buf:
                         break
                     dst.write(buf)
-                    remaining -= len(buf)
+                    left -= len(buf)
+            src.truncate(start)
+            size = start
             parts.append(part)
+    parts.reverse()
     return parts
 
 

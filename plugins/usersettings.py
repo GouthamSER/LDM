@@ -62,15 +62,37 @@ def is_video(path):
 
 # ───────── load / save ─────────
 
-async def _json_read():
+def _json_read_sync():
     try:
-        return await asyncio.to_thread(lambda: json.load(open(JSON_PATH)))
-    except Exception:
+        with open(JSON_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        # corrupt file: keep a copy so the next write does not silently wipe every user's settings
+        try:
+            shutil.copy2(JSON_PATH, JSON_PATH + ".corrupt")
+        except OSError:
+            pass
+        print(f"⚠️ {JSON_PATH} unreadable ({e}); copy kept as .corrupt")
         return {}
 
 
+def _json_write_sync(data):
+    tmp = JSON_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:     # atomic: write temp, then replace
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, JSON_PATH)
+
+
+async def _json_read():
+    return await asyncio.to_thread(_json_read_sync)
+
+
 async def _json_write(data):
-    await asyncio.to_thread(lambda: json.dump(data, open(JSON_PATH, "w")))
+    await asyncio.to_thread(_json_write_sync, data)
 
 
 async def get(uid):
