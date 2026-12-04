@@ -400,32 +400,21 @@ def _enough_disk(need):
 
 
 def split_file(path, part_size, chunk=8 * 1024 * 1024):
-    """Byte-split `path` into path.001, path.002 ... Returns the part paths.
-
-    Low-disk: parts are cut from the TAIL and the source is truncated after each one, so peak
-    extra disk is ~one part (old code needed 2x the file size). The source is consumed.
-    """
+    """Byte-split `path` into path.001, path.002 ... Returns the part paths."""
     size = os.path.getsize(path)
-    n = (size + part_size - 1) // part_size
     parts = []
-    with open(path, "r+b") as src:
-        for i in range(n, 0, -1):
-            start = (i - 1) * part_size
-            remaining = size - start
+    with open(path, "rb") as src:
+        for i in range(1, (size + part_size - 1) // part_size + 1):
             part = f"{path}.{i:03d}"
-            src.seek(start)
+            remaining = min(part_size, size - (i - 1) * part_size)
             with open(part, "wb") as dst:
-                left = remaining
-                while left > 0:
-                    buf = src.read(min(chunk, left))
+                while remaining > 0:
+                    buf = src.read(min(chunk, remaining))
                     if not buf:
                         break
                     dst.write(buf)
-                    left -= len(buf)
-            src.truncate(start)
-            size = start
+                    remaining -= len(buf)
             parts.append(part)
-    parts.reverse()
     return parts
 
 
@@ -1162,7 +1151,7 @@ async def _run_task(app, m, gid, tracker, extract_mode, mode_tag, rename_to, eng
     entry = {
         "cancel": False, "kind": "⬇️ DL", "name": "Fetching info...", "status": "Download",
         "engine": engine, "progress": {"done": 0, "total": 0, "speed": 0},
-        "start_time": start_time, "chat_id": m.chat.id,
+        "start_time": start_time, "root_start": start_time, "chat_id": m.chat.id,
         "user_first": first, "user_id": uid, "mode_tag": mode_tag,
     }
     entry.update(extra_state or {})
@@ -1316,7 +1305,7 @@ async def _after_download(app, m, gid, paths, cleanup, extract_mode, mode_tag, r
             ex_key = f"{gid}_x{i}"
             GLOBAL_STATE["ACTIVE"][ex_key] = {
                 "cancel": False, "chat_id": m.chat.id, "name": name, "kind": "🗜️ EX",
-                "progress": {"done": 0, "total": 1, "speed": 0}, "start_time": time.time(),
+                "progress": {"done": 0, "total": 1, "speed": 0}, "start_time": time.time(), "root_start": start_time,
                 "user_first": first, "user_id": uid, "mode_tag": mode_tag,
                 "status": "Extract", "engine": "pExtract v2",
             }
@@ -1353,7 +1342,7 @@ async def _after_download(app, m, gid, paths, cleanup, extract_mode, mode_tag, r
         z_key = f"{gid}_z"
         GLOBAL_STATE["ACTIVE"][z_key] = {
             "cancel": False, "chat_id": m.chat.id, "name": os.path.basename(out_path), "kind": "🗜️ ZIP",
-            "progress": {"done": 0, "total": 1, "speed": 0}, "start_time": time.time(),
+            "progress": {"done": 0, "total": 1, "speed": 0}, "start_time": time.time(), "root_start": start_time,
             "user_first": first, "user_id": uid, "mode_tag": mode_tag,
             "status": "Archive", "engine": "py7zr (AES)" if zip_opt else "zipfile",
         }
@@ -1402,7 +1391,7 @@ async def _after_download(app, m, gid, paths, cleanup, extract_mode, mode_tag, r
             "queued": idx > 1, "file_no": idx, "file_count": len(jobs),
             "progress": {"done": 0, "total": size, "speed": 0},
             "base_gid": gid, "cleanup": cleanup,
-            "chat_id": m.chat.id, "start_time": time.time(),
+            "chat_id": m.chat.id, "start_time": time.time(), "root_start": start_time,
             "user_first": first, "user_id": uid, "mode_tag": mode_tag,
             "status": "Upload", "engine": f"{GLOBAL_STATE.get('ENGINE_NAME', 'Pyrogram')} v{_pyro_ver()}",
         }
@@ -1563,9 +1552,12 @@ def _dashboard_tasks(chat_id):
             "in_mode": in_mode, "out_mode": out_mode,
             "extra": info.get("extra", ""),
             "start_time": info.get("start_time", time.time()),
+            "root_start": info.get("root_start", info.get("start_time", 0)),
             "user_first": info.get("user_first", "?"),
             "user_id": info.get("user_id", 0),
         })
+    # stable order: by when the TASK began, so a task keeps its number when it moves Download -> Upload
+    tasks.sort(key=lambda t: (t["root_start"], str(t["gid"])))
     return tasks
 
 
@@ -1642,7 +1634,7 @@ async def render_dashboard(app, chat_id, page):
             else:
                 eta_str = "~"
             icon = {"⬇️ DL": "📥", "⬆️ UL": "📤"}.get(t["kind"], "🗜")
-            elapsed = time.time() - t["start_time"]
+            elapsed = time.time() - t["root_start"]
             mode = t["out_mode"] or t["in_mode"]
 
             def _kv(k, v):
