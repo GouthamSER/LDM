@@ -133,11 +133,22 @@ def _migrate(local, new):
     return True
 
 
+def _note(text):
+    """Result line shown in the bot's 'Restarted Successfully' message."""
+    try:
+        with open(os.path.join(ROOT, ".update_info"), "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
 def update():
+    _note("Update skipped")
     repo = _cfg("UPSTREAM_REPO")
     branch = _cfg("UPSTREAM_BRANCH", "main") or "main"
     if not repo:
         print("ℹ️ UPSTREAM_REPO not set: skipping update")
+        _note("Update skipped (UPSTREAM_REPO not set)")
         return
     if not shutil.which("git"):
         print("⚠️ git not installed: skipping update")
@@ -170,13 +181,16 @@ def update():
         f = _git("fetch", "--depth", "1", "origin", branch)
         if f.returncode != 0:
             print("❌ git fetch failed:", _mask(f.stderr.strip()[-300:], repo))
+            _note("Update failed (git fetch)")
             return
         r = _git("reset", "--hard", "FETCH_HEAD")
         if r.returncode != 0:
             print("❌ git reset failed:", _mask(r.stderr.strip()[-300:], repo))
+            _note("Update failed (git reset)")
             return
         log = _git("log", "-1", "--pretty=%h %s")
         print("✅ Updated to:", _mask(log.stdout.strip(), repo))
+        _note("Updated to " + _mask(log.stdout.strip(), repo))
         # config.py was just replaced: carry your edits over into config.env, or put the old file back
         if "config.py" not in keep and _sha("config.py") != cfg_before:
             ok = False
