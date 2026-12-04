@@ -24,7 +24,12 @@ RUN useradd --create-home --shell /bin/bash appuser
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
+# slow / flaky network (Codespaces, VPS): long timeout + many retries; pip upgrade is optional
+ENV PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
+    PIP_ROOT_USER_ACTION=ignore \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN (pip install --no-cache-dir --upgrade pip || true) && \
     pip install --no-cache-dir -r requirements.txt
 
 COPY . .
