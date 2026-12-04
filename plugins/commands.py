@@ -9,7 +9,9 @@ import html as _html
 
 # NOTE: We need InlineKeyboardMarkup and InlineKeyboardButton for /status
 from pyrogram import filters, enums
-from pyrogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
+from pyrogram.types import (Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BotCommand,
+                            BotCommandScopeDefault, BotCommandScopeAllPrivateChats,
+                            BotCommandScopeAllGroupChats, BotCommandScopeAllChatAdministrators)
 from pyrogram.errors import FloodWait
 
 import shutil
@@ -2396,10 +2398,16 @@ async def on_startup(app):
     # 1) command menu FIRST + retried: a MongoDB / network hiccup below must never block it
     if config.SET_COMMANDS:
         cmds = [BotCommand(n[:32].lower(), d[:256]) for n, d in BOT_COMMANDS]
+        # Telegram shows the MOST SPECIFIC list: an old list set for private chats / groups (or by
+        # BotFather) hides the default one. So push the same list to every scope, not just default.
+        scopes = [BotCommandScopeDefault(), BotCommandScopeAllPrivateChats(),
+                  BotCommandScopeAllGroupChats(), BotCommandScopeAllChatAdministrators()]
         for attempt in range(1, 6):
             try:
-                await app.set_bot_commands(cmds)
-                print(f"✅ Bot command menu set ({len(cmds)} commands)")
+                for sc in scopes:
+                    await app.delete_bot_commands(scope=sc)       # drop stale list first
+                    await app.set_bot_commands(cmds, scope=sc)
+                print(f"✅ Bot command menu set ({len(cmds)} commands, {len(scopes)} scopes)")
                 break
             except FloodWait as e:
                 print(f"⏳ set_bot_commands FloodWait {e.value}s")
