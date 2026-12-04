@@ -2431,10 +2431,18 @@ async def on_startup(app):
         try:
             chat_id, msg_id = json.load(open(RESTART_FILE))
             now = time.strftime("%d/%m/%y"), time.strftime("%I:%M:%S %p"), time.strftime("%Z") or "UTC"
+            upd = ""
+            try:
+                with open(".update_info", encoding="utf-8") as f:
+                    upd = f.read().strip()
+                os.remove(".update_info")
+            except OSError:
+                pass
             await app.edit_message_text(
                 chat_id, msg_id,
                 "<blockquote><b><i>Restarted Successfully!</i></b></blockquote>\n"
-                f" • <b>Date:</b> {now[0]}\n • <b>Time:</b> {now[1]}\n • <b>TimeZone:</b> {now[2]}",
+                f" • <b>Date:</b> {now[0]}\n • <b>Time:</b> {now[1]}\n • <b>TimeZone:</b> {now[2]}"
+                + (f"\n • <b>Repo:</b> <code>{_html.escape(upd)}</code>" if upd else ""),
                 parse_mode=enums.ParseMode.HTML)
         except Exception as e:
             print(f"⚠️ restart notice failed: {e}")
