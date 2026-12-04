@@ -2393,23 +2393,39 @@ BOT_COMMANDS = [
 
 async def on_startup(app):
     """Called once after the client connects: saved auth, command menu, restart notice."""
-    users, chats = await us.load_auth()
-    for u in users:
-        if u not in config.AUTH_USERS:
-            config.AUTH_USERS.append(u)
-    for c in chats:
-        if c not in config.AUTH_CHATS:
-            config.AUTH_CHATS.append(c)
-
-    if await us.load_default_cookie():
-        print("✅ Default yt-dlp cookies restored from MongoDB")
-
+    # 1) command menu FIRST + retried: a MongoDB / network hiccup below must never block it
     if config.SET_COMMANDS:
-        try:
-            await app.set_bot_commands([BotCommand(n, d) for n, d in BOT_COMMANDS])
-            print(f"✅ Bot command menu set ({len(BOT_COMMANDS)} commands)")
-        except Exception as e:
-            print(f"⚠️ set_bot_commands failed: {e}")
+        cmds = [BotCommand(n[:32].lower(), d[:256]) for n, d in BOT_COMMANDS]
+        for attempt in range(1, 6):
+            try:
+                await app.set_bot_commands(cmds)
+                print(f"✅ Bot command menu set ({len(cmds)} commands)")
+                break
+            except FloodWait as e:
+                print(f"⏳ set_bot_commands FloodWait {e.value}s")
+                await asyncio.sleep(int(e.value) + 1)
+            except Exception as e:
+                print(f"⚠️ set_bot_commands failed (try {attempt}/5): {e!r}")
+                await asyncio.sleep(3 * attempt)
+    else:
+        print("ℹ️ SET_COMMANDS is off - command menu not pushed")
+
+    # 2) saved auth / cookies (MongoDB) - each step isolated
+    try:
+        users, chats = await us.load_auth()
+        for u in users:
+            if u not in config.AUTH_USERS:
+                config.AUTH_USERS.append(u)
+        for c in chats:
+            if c not in config.AUTH_CHATS:
+                config.AUTH_CHATS.append(c)
+    except Exception as e:
+        print(f"⚠️ load_auth failed: {e!r}")
+    try:
+        if await us.load_default_cookie():
+            print("✅ Default yt-dlp cookies restored from MongoDB")
+    except Exception as e:
+        print(f"⚠️ load_default_cookie failed: {e!r}")
 
     if os.path.exists(RESTART_FILE):
         try:
